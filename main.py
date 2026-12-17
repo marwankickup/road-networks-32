@@ -1,7 +1,6 @@
 """32 Road Networks: multi-source Dijkstra per map, fastest Python entry."""
 import os
 import sys
-from collections import deque
 from itertools import islice
 
 try:
@@ -49,14 +48,18 @@ def solve_matrix(it, n, m, hubs, INF):
 
 
 def solve_dial(adj, hubs, n, maxw, INF):
-    """Dial's bucket Dijkstra for tiny weights: circular buckets indexed by
-    distance & mask (bucket count is a power of two above maxw)."""
+    """Dial's bucket Dijkstra for small weights: circular buckets indexed by
+    distance & mask (bucket count is a power of two above maxw). A bitmask of
+    non-empty buckets lets the current distance jump straight to the next
+    queued distance, so long chains of small roads stay cheap."""
     size = 1
     while size <= maxw:
         size <<= 1
     mask = size - 1
+    full = (1 << size) - 1
     buckets = [[] for _ in range(size)]
     dist = [INF] * n
+    bits = 1  # bucket 0 holds the hubs
     for h in hubs:
         dist[h] = 0
         buckets[0].append(h)
@@ -65,10 +68,13 @@ def solve_dial(adj, hubs, n, maxw, INF):
     d = 0
     remaining = len(hubs)
     while remaining:
-        b = buckets[d & mask]
-        while not b:
-            d += 1
-            b = buckets[d & mask]
+        i = d & mask
+        b = buckets[i]
+        if not b:
+            r = (bits >> i) | ((bits << (size - i)) & full)
+            d += (r & -r).bit_length() - 1
+            i = d & mask
+            b = buckets[i]
         while b:
             u = b.pop()
             if dist[u] != d:
@@ -83,7 +89,12 @@ def solve_dial(adj, hubs, n, maxw, INF):
                     if dist[v] == INF:
                         remaining += 1
                     dist[v] = nd
-                    buckets[nd & mask].append(v)
+                    j = nd & mask
+                    bj = buckets[j]
+                    if not bj:
+                        bits |= 1 << j
+                    bj.append(v)
+        bits &= ~(1 << i)
         d += 1
     return cnt, total
 
@@ -114,10 +125,10 @@ def main():
             out_lines.append(f"{s} 0")
             continue
         if s == n:
-            deque(islice(it, 3 * m), 0)  # every node is a hub: all distances 0
+            list(islice(it, 3 * m))  # every node is a hub: all distances 0
             out_lines.append(f"{n} 0")
             continue
-        if n * n <= (m * 3) // 2:
+        if n * n <= m:
             cnt, total = solve_matrix(it, n, m, hubs, INF)
             out_lines.append(f"{cnt} {total}")
             continue
@@ -129,7 +140,7 @@ def main():
                 adj[u].append((v << 20) | w)  # pack target+weight (w < 2^20)
                 if w > maxw:
                     maxw = w
-        if maxw <= 8 and n * maxw <= 40000:
+        if maxw <= 64:
             cnt, total = solve_dial(adj, hubs, n, maxw, INF)
             out_lines.append(f"{cnt} {total}")
             continue
