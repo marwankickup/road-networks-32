@@ -1,7 +1,91 @@
 """32 Road Networks: multi-source Dijkstra per map, fastest Python entry."""
-import heapq
 import os
 import sys
+from collections import deque
+from itertools import islice
+
+try:
+    from _heapq import heappop, heappush
+except ImportError:  # pragma: no cover - _heapq ships with CPython
+    from heapq import heappop, heappush
+
+
+def solve_matrix(it, n, m, hubs, INF):
+    """Dense maps: keep only the cheapest parallel road per ordered pair in a
+    flat matrix, then relax whole rows. Wins when n*n is small next to m."""
+    mat = [INF] * (n * n)
+    eit = islice(it, 3 * m)
+    for u, v, w in zip(eit, eit, eit):
+        k = u * n + v
+        if w < mat[k]:
+            mat[k] = w
+    dist = [INF] * n
+    heap = []
+    push = heappush
+    pop = heappop
+    for h in hubs:
+        dist[h] = 0
+        push(heap, h)
+    cnt = 0
+    total = 0
+    while heap:
+        e = pop(heap)
+        d = e >> 13
+        u = e & 8191
+        if d != dist[u]:
+            continue
+        cnt += 1
+        total += d
+        if cnt == n:
+            break
+        base = u * n
+        for v, w in enumerate(mat[base:base + n]):
+            if w != INF:
+                nd = d + w
+                if nd < dist[v]:
+                    dist[v] = nd
+                    push(heap, (nd << 13) | v)
+    return cnt, total
+
+
+def solve_dial(adj, hubs, n, maxw, INF):
+    """Dial's bucket Dijkstra for tiny weights: circular buckets indexed by
+    distance & mask (bucket count is a power of two above maxw)."""
+    size = 1
+    while size <= maxw:
+        size <<= 1
+    mask = size - 1
+    buckets = [[] for _ in range(size)]
+    dist = [INF] * n
+    for h in hubs:
+        dist[h] = 0
+        buckets[0].append(h)
+    cnt = 0
+    total = 0
+    d = 0
+    remaining = len(hubs)
+    while remaining:
+        b = buckets[d & mask]
+        while not b:
+            d += 1
+            b = buckets[d & mask]
+        while b:
+            u = b.pop()
+            if dist[u] != d:
+                continue
+            cnt += 1
+            total += d
+            remaining -= 1
+            for ev in adj[u]:
+                nd = d + (ev & 1048575)
+                v = ev >> 20
+                if nd < dist[v]:
+                    if dist[v] == INF:
+                        remaining += 1
+                    dist[v] = nd
+                    buckets[nd & mask].append(v)
+        d += 1
+    return cnt, total
 
 
 def main():
@@ -15,44 +99,68 @@ def main():
     with open(os.path.join(in_dir, name), "rb") as f:
         data = f.read()
 
-    nums = list(map(int, data.split()))
+    # Stream the integers: map(int, ...) converts in C and islice bounds each
+    # map's roads, so no giant int list or per-map slices are materialized.
+    it = map(int, data.split())
     out_lines = []
-    i = 1
-    t = nums[0]
+    t = next(it)
+    INF = 1 << 62
     for _ in range(t):
-        n = nums[i]
-        m = nums[i + 1]
-        s = nums[i + 2]
-        i += 3
-        hubs = nums[i:i + s]
-        i += s
+        n = next(it)
+        m = next(it)
+        s = next(it)
+        hubs = list(islice(it, s))
+        if m == 0:
+            out_lines.append(f"{s} 0")
+            continue
+        if s == n:
+            deque(islice(it, 3 * m), 0)  # every node is a hub: all distances 0
+            out_lines.append(f"{n} 0")
+            continue
+        if n * n <= (m * 3) // 2:
+            cnt, total = solve_matrix(it, n, m, hubs, INF)
+            out_lines.append(f"{cnt} {total}")
+            continue
         adj = [[] for _ in range(n)]
-        for _ in range(m):
-            u = nums[i]
-            v = nums[i + 1]
-            w = nums[i + 2]
-            i += 3
-            adj[u].append((v, w))
+        maxw = 0
+        eit = islice(it, 3 * m)
+        for u, v, w in zip(eit, eit, eit):
+            if u != v:  # a self-loop can never improve its own node
+                adj[u].append((v << 20) | w)  # pack target+weight (w < 2^20)
+                if w > maxw:
+                    maxw = w
+        if maxw <= 8 and n * maxw <= 40000:
+            cnt, total = solve_dial(adj, hubs, n, maxw, INF)
+            out_lines.append(f"{cnt} {total}")
+            continue
 
-        INF = 1 << 62
+        # Heap Dijkstra with packed entries (distance << 13 | node; n < 8192):
+        # one int per entry beats tuple creation and tuple comparison.
         dist = [INF] * n
         heap = []
+        push = heappush
+        pop = heappop
         for h in hubs:
             dist[h] = 0
-            heapq.heappush(heap, (0, h))
+            push(heap, h)
         cnt = 0
         total = 0
         while heap:
-            d, u = heapq.heappop(heap)
+            e = pop(heap)
+            d = e >> 13
+            u = e & 8191
             if d != dist[u]:
                 continue
             cnt += 1
             total += d
-            for v, w in adj[u]:
-                nd = d + w
+            if cnt == n:
+                break
+            for ev in adj[u]:
+                nd = d + (ev & 1048575)
+                v = ev >> 20
                 if nd < dist[v]:
                     dist[v] = nd
-                    heapq.heappush(heap, (nd, v))
+                    push(heap, (nd << 13) | v)
         out_lines.append(f"{cnt} {total}")
 
     out_name = name[:-3] + ".out" if name.endswith(".in") else name + ".out"
