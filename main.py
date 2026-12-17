@@ -1,6 +1,5 @@
 """32 Road Networks: multi-source Dijkstra per map, fastest Python entry."""
 import os
-import sys
 from itertools import islice
 
 try:
@@ -102,8 +101,9 @@ def solve_dial(adj, hubs, n, maxw, INF):
 def main():
     in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
     out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    name = None
-    for fn in os.listdir(in_dir):
+    entries = os.listdir(in_dir)
+    name = entries[0]
+    for fn in entries:
         if fn.endswith(".in"):
             name = fn
             break
