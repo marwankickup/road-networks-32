@@ -54,10 +54,92 @@ def solve(data):
         vs = nums[i + 1:j:3]
         ws = nums[i + 2:j:3]
         i = j
+        if n * n * 2 <= m * 3:
+            mat = [[INF] * n for _ in range(n)]
+            for u, v, w in zip(us, vs, ws):
+                row = mat[u]
+                if w < row[v]:
+                    row[v] = w
+            dist = [INF] * n
+            done = bytearray(n)
+            for h in hubs:
+                dist[h] = 0
+            settled = 0
+            total = 0
+            for _ in range(n):
+                dm = min(dist)
+                if dm == INF:
+                    break
+                u = dist.index(dm)
+                dist[u] = INF
+                done[u] = 1
+                settled += 1
+                total += dm
+                row = mat[u]
+                for v in range(n):
+                    w = row[v]
+                    if w != INF and not done[v]:
+                        nd = dm + w
+                        if nd < dist[v]:
+                            dist[v] = nd
+            ap_out(f"{settled} {total}")
+            continue
         adj = [[] for _ in range(n)]
         for u, v, w in zip(us, vs, ws):
-            if u != v:
-                adj[u].append((v << 20) | w)
+            adj[u].append((v << 20) | w)
+        maxw = max(ws)
+        if maxw <= 63:
+            C = maxw + 1
+            buckets = [[] for _ in range(C)]
+            dist = [INF] * n
+            for h in hubs:
+                dist[h] = 0
+                buckets[0].append(h)
+            reached = s
+            settled = 0
+            total = 0
+            cur = 0
+            idx = 0
+            mask = 1
+            while True:
+                b = buckets[idx]
+                while b:
+                    u = b.pop()
+                    if dist[u] != cur:
+                        continue
+                    settled += 1
+                    total += cur
+                    for e in adj[u]:
+                        v = e >> 20
+                        w = e & 1048575
+                        nd = cur + w
+                        if nd < dist[v]:
+                            if dist[v] == INF:
+                                reached += 1
+                            dist[v] = nd
+                            bi = idx + w
+                            if bi >= C:
+                                bi -= C
+                            buckets[bi].append(v)
+                            mask |= 1 << bi
+                    if settled == reached:
+                        break
+                if settled == reached:
+                    break
+                mask &= ~(1 << idx)
+                if not mask:
+                    break
+                m2 = mask >> idx
+                if m2:
+                    jump = (m2 & -m2).bit_length() - 1
+                else:
+                    jump = C - idx + ((mask & -mask).bit_length() - 1)
+                cur += jump
+                idx += jump
+                if idx >= C:
+                    idx -= C
+            ap_out(f"{settled} {total}")
+            continue
         dist = [INF] * n
         seen = bytearray(n)
         heap = []
