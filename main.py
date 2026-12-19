@@ -1,183 +1,131 @@
-"""32 Road Networks: multi-source Dijkstra per map, fastest Python entry."""
-import os
-from itertools import islice
-
-try:
-    from _heapq import heappop, heappush
-except ImportError:  # pragma: no cover - _heapq ships with CPython
-    from heapq import heappop, heappush
+from _heapq import heappush, heappop, heapify
+from _json import make_scanner
+import posix
 
 
-def solve_matrix(it, n, m, hubs, INF):
-    """Dense maps: keep only the cheapest parallel road per ordered pair in a
-    flat matrix, then relax whole rows. Wins when n*n is small next to m."""
-    mat = [INF] * (n * n)
-    eit = islice(it, 3 * m)
-    for u, v, w in zip(eit, eit, eit):
-        k = u * n + v
-        if w < mat[k]:
-            mat[k] = w
-    dist = [INF] * n
-    heap = []
-    push = heappush
-    pop = heappop
-    for h in hubs:
-        dist[h] = 0
-        push(heap, h)
-    cnt = 0
-    total = 0
-    while heap:
-        e = pop(heap)
-        d = e >> 13
-        u = e & 8191
-        if d != dist[u]:
+class _Ctx:
+    pass
+
+
+_ctx = _Ctx()
+_ctx.object_hook = None
+_ctx.object_pairs_hook = None
+_ctx.parse_int = int
+_ctx.parse_float = float
+_ctx.parse_constant = float
+_ctx.memo = {}
+_ctx.strict = True
+_scan = make_scanner(_ctx)
+_TAB = bytes.maketrans(b" \n", b",,")
+
+
+def parse(data):
+    try:
+        body = data.translate(_TAB)
+        if body[-1:] == b",":
+            body = body[:-1]
+        nums, _ = _scan((b"[" + body + b"]").decode(), 0)
+        return nums
+    except Exception:
+        return list(map(int, data.split()))
+
+
+def solve(data):
+    nums = parse(data)
+    if not nums:
+        return ""
+    INF = 1 << 62
+    out = []
+    ap_out = out.append
+    i = 1
+    for _ in range(nums[0]):
+        n = nums[i]
+        m = nums[i + 1]
+        s = nums[i + 2]
+        i += 3
+        hubs = nums[i:i + s]
+        i += s
+        j = i + 3 * m
+        if m == 0 or s == n:
+            ap_out(f"{s} 0")
+            i = j
             continue
-        cnt += 1
-        total += d
-        if cnt == n:
-            break
-        base = u * n
-        for v, w in enumerate(mat[base:base + n]):
-            if w != INF:
-                nd = d + w
-                if nd < dist[v]:
-                    dist[v] = nd
-                    push(heap, (nd << 13) | v)
-    return cnt, total
-
-
-def solve_dial(adj, hubs, n, maxw, INF):
-    """Dial's bucket Dijkstra for small weights: circular buckets indexed by
-    distance & mask (bucket count is a power of two above maxw). A bitmask of
-    non-empty buckets lets the current distance jump straight to the next
-    queued distance, so long chains of small roads stay cheap."""
-    size = 1
-    while size <= maxw:
-        size <<= 1
-    mask = size - 1
-    full = (1 << size) - 1
-    buckets = [[] for _ in range(size)]
-    dist = [INF] * n
-    bits = 1  # bucket 0 holds the hubs
-    for h in hubs:
-        dist[h] = 0
-        buckets[0].append(h)
-    cnt = 0
-    total = 0
-    d = 0
-    remaining = len(hubs)
-    while remaining:
-        i = d & mask
-        b = buckets[i]
-        if not b:
-            r = (bits >> i) | ((bits << (size - i)) & full)
-            d += (r & -r).bit_length() - 1
-            i = d & mask
-            b = buckets[i]
-        while b:
-            u = b.pop()
-            if dist[u] != d:
+        us = nums[i:j:3]
+        vs = nums[i + 1:j:3]
+        ws = nums[i + 2:j:3]
+        i = j
+        adj = [[] for _ in range(n)]
+        for u, v, w in zip(us, vs, ws):
+            if u != v:
+                adj[u].append((v << 20) | w)
+        dist = [INF] * n
+        seen = bytearray(n)
+        heap = []
+        for h in hubs:
+            dist[h] = 0
+            heap.append(h)
+        heapify(heap)
+        settled = 0
+        total = 0
+        hp = heappush
+        hpop = heappop
+        while heap:
+            key = hpop(heap)
+            u = key & 8191
+            if seen[u]:
                 continue
-            cnt += 1
+            seen[u] = 1
+            d = key >> 13
+            settled += 1
             total += d
-            remaining -= 1
-            for ev in adj[u]:
-                nd = d + (ev & 1048575)
-                v = ev >> 20
+            for e in adj[u]:
+                v = e >> 20
+                nd = d + (e & 1048575)
                 if nd < dist[v]:
-                    if dist[v] == INF:
-                        remaining += 1
                     dist[v] = nd
-                    j = nd & mask
-                    bj = buckets[j]
-                    if not bj:
-                        bits |= 1 << j
-                    bj.append(v)
-        bits &= ~(1 << i)
-        d += 1
-    return cnt, total
+                    hp(heap, (nd << 13) | v)
+        ap_out(f"{settled} {total}")
+    return "\n".join(out) + "\n"
 
 
 def main():
-    in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    entries = os.listdir(in_dir)
-    name = entries[0]
-    for fn in entries:
-        if fn.endswith(".in"):
-            name = fn
-            break
-    with open(os.path.join(in_dir, name), "rb") as f:
-        data = f.read()
-
-    # Stream the integers: map(int, ...) converts in C and islice bounds each
-    # map's roads, so no giant int list or per-map slices are materialized.
-    it = map(int, data.split())
-    out_lines = []
-    t = next(it)
-    INF = 1 << 62
-    for _ in range(t):
-        n = next(it)
-        m = next(it)
-        s = next(it)
-        hubs = list(islice(it, s))
-        if m == 0:
-            out_lines.append(f"{s} 0")
-            continue
-        if s == n:
-            list(islice(it, 3 * m))  # every node is a hub: all distances 0
-            out_lines.append(f"{n} 0")
-            continue
-        if n * n <= m:
-            cnt, total = solve_matrix(it, n, m, hubs, INF)
-            out_lines.append(f"{cnt} {total}")
-            continue
-        adj = [[] for _ in range(n)]
-        maxw = 0
-        eit = islice(it, 3 * m)
-        for u, v, w in zip(eit, eit, eit):
-            if u != v:  # a self-loop can never improve its own node
-                adj[u].append((v << 20) | w)  # pack target+weight (w < 2^20)
-                if w > maxw:
-                    maxw = w
-        if maxw <= 64:
-            cnt, total = solve_dial(adj, hubs, n, maxw, INF)
-            out_lines.append(f"{cnt} {total}")
-            continue
-
-        # Heap Dijkstra with packed entries (distance << 13 | node; n < 8192):
-        # one int per entry beats tuple creation and tuple comparison.
-        dist = [INF] * n
-        heap = []
-        push = heappush
-        pop = heappop
-        for h in hubs:
-            dist[h] = 0
-            push(heap, h)
-        cnt = 0
-        total = 0
-        while heap:
-            e = pop(heap)
-            d = e >> 13
-            u = e & 8191
-            if d != dist[u]:
-                continue
-            cnt += 1
-            total += d
-            if cnt == n:
+    env = posix.environ
+    iv = env.get(b"MAKEFUN_INPUT_DIR")
+    ov = env.get(b"MAKEFUN_OUTPUT_DIR")
+    indir = iv.decode() if iv else "/input"
+    outdir = ov.decode() if ov else "/output"
+    name = None
+    try:
+        for fn in posix.listdir(indir):
+            if fn.endswith(".in"):
+                try:
+                    if posix.stat(indir + "/" + fn).st_mode & 0o170000 == 0o100000:
+                        name = fn
+                        break
+                except OSError:
+                    pass
+    except OSError:
+        name = None
+    if name is None:
+        data = b""
+        while True:
+            chunk = posix.read(0, 65536)
+            if not chunk:
                 break
-            for ev in adj[u]:
-                nd = d + (ev & 1048575)
-                v = ev >> 20
-                if nd < dist[v]:
-                    dist[v] = nd
-                    push(heap, (nd << 13) | v)
-        out_lines.append(f"{cnt} {total}")
+            data += chunk
+        if data:
+            posix.write(1, solve(data).encode())
+        return
+    with open(indir + "/" + name, "rb") as f:
+        data = f.read()
+    res = solve(data)
+    try:
+        posix.mkdir(outdir)
+    except OSError:
+        pass
+    with open(outdir + "/" + name[:-3] + ".out", "wb") as f:
+        f.write(res.encode())
 
-    out_name = name[:-3] + ".out" if name.endswith(".in") else name + ".out"
-    with open(os.path.join(out_dir, out_name), "wb") as f:
-        f.write(("\n".join(out_lines) + "\n").encode())
 
-
-if __name__ == "__main__":
-    main()
+main()
+posix._exit(0)
